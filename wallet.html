@@ -908,6 +908,7 @@ import {
     doc,
     getDoc,
     getDocs,
+    onSnapshot,
     query,
     where,
     runTransaction
@@ -926,6 +927,36 @@ let currentUser = null;
 let balanceVisible = true;
 
 let currentBalance = 0;
+let walletUnsubscribe = null;
+
+function getWalletCacheKey(uid){
+    return `aura_wallet_balance_${uid}`;
+}
+
+function showCachedWalletBalance(uid){
+    try{
+        const cached = localStorage.getItem(getWalletCacheKey(uid));
+        if(cached !== null){
+            const value = Number(cached);
+            if(Number.isFinite(value)){
+                currentBalance = value;
+                displayBalance();
+                return true;
+            }
+        }
+    }catch(error){
+        console.warn("Wallet cache read error:", error);
+    }
+    return false;
+}
+
+function saveWalletBalanceCache(uid, balance){
+    try{
+        localStorage.setItem(getWalletCacheKey(uid), String(balance));
+    }catch(error){
+        console.warn("Wallet cache save error:", error);
+    }
+}
 
 
 /* =========================================
@@ -1328,102 +1359,49 @@ function updateWalletUI(data){
    LOAD WALLET
 ========================================= */
 
-async function loadWallet(
-    user
-){
-
+function loadWallet(user){
     if(!user) return;
 
+    const userRef = doc(db, "users", user.uid);
 
-    const userRef =
-        doc(
-            db,
-            "users",
-            user.uid
-        );
+    // Show the last known balance immediately while Firebase connects.
+    showCachedWalletBalance(user.uid);
 
-
-    try{
-
-        const userSnap =
-            await getDoc(
-                userRef
-            );
-
-
-        if(
-            !userSnap.exists()
-        ){
-
-            const balanceElement =
-                document.getElementById(
-                    "wallet-balance"
-                );
-
-
-            if(balanceElement){
-
-                balanceElement.classList.remove(
-                    "loading-shimmer",
-                    "loading-text"
-                );
-
-                balanceElement.textContent =
-                    "—";
-
-            }
-
-
-            showToast(
-                "Wallet data পাওয়া যায়নি।",
-                "warning"
-            );
-
-
-            return;
-
-        }
-
-
-        updateWalletUI(
-            userSnap.data() || {}
-        );
-
-
-    }catch(error){
-
-        console.error(
-            "Wallet loading error:",
-            error
-        );
-
-
-        const balanceElement =
-            document.getElementById(
-                "wallet-balance"
-            );
-
-
-        if(balanceElement){
-
-            balanceElement.classList.remove(
-                "loading-shimmer",
-                "loading-text"
-            );
-
-            balanceElement.textContent =
-                "—";
-
-        }
-
-
-        showToast(
-            "ওয়ালেট ব্যালেন্স লোড করতে সমস্যা হয়েছে।",
-            "error"
-        );
-
+    // Prevent duplicate realtime listeners.
+    if(walletUnsubscribe){
+        walletUnsubscribe();
+        walletUnsubscribe = null;
     }
 
+    walletUnsubscribe = onSnapshot(
+        userRef,
+        { includeMetadataChanges: true },
+        userSnap => {
+            if(!userSnap.exists()){
+                const balanceElement = document.getElementById("wallet-balance");
+                if(balanceElement){
+                    balanceElement.classList.remove("loading-shimmer", "loading-text");
+                    balanceElement.textContent = "—";
+                }
+                showToast("Wallet data পাওয়া যায়নি।", "warning");
+                return;
+            }
+
+            const userData = userSnap.data() || {};
+            const freshBalance = getNumber(userData.balance, 0);
+
+            currentBalance = freshBalance;
+            saveWalletBalanceCache(user.uid, freshBalance);
+            displayBalance();
+        },
+        error => {
+            console.error("Wallet realtime loading error:", error);
+            showToast(
+                "সর্বশেষ ব্যালেন্স Sync করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।",
+                "error"
+            );
+        }
+    );
 }
 
 
@@ -2540,6 +2518,11 @@ onAuthStateChanged(
 
 
         if(!user){
+
+            if(walletUnsubscribe){
+                walletUnsubscribe();
+                walletUnsubscribe = null;
+            }
 
             showToast(
                 "অনুগ্রহ করে আগে লগইন করুন।",
