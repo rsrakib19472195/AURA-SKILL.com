@@ -448,16 +448,7 @@
         </div>
 
     </div>
-
-    <!-- HOME GROUPS: show every group banner on the first home screen -->
-    <section id="home-groups-section" class="space-y-4" style="display:none;">
-        <div class="flex justify-between items-center px-1">
-            <h3 class="text-xs font-extrabold tracking-widest text-slate-400 uppercase">Select Group</h3>
-        </div>
-        <div id="home-groups-grid" class="grid grid-cols-2 gap-3"></div>
-    </section>
-
-    <!-- GROUPS -->
+<!-- GROUPS -->
     <div id="view-groups"
          class="space-y-4"
          style="display:none;">
@@ -1336,6 +1327,9 @@ onAuthStateChanged(
 
         currentUserUid = user.uid;
 
+        // Show last known name and balance synchronously; Firestore verifies/refreshes in background.
+        showCachedUserData(user.uid);
+
         // Paint the last successful home state immediately; Firebase refreshes it in the background.
         if (renderHomeCache()) {
             window.__hideAppLoader?.();
@@ -1847,6 +1841,56 @@ function initRealtimeListeners(uid) {
 
 
 /* =========================================================
+   INSTANT USER BALANCE CACHE (stale-while-revalidate)
+   ========================================================= */
+const USER_CACHE_PREFIX = "aura_user_cache_v1:";
+
+function readUserCache(uid) {
+    try {
+        const raw = localStorage.getItem(USER_CACHE_PREFIX + uid);
+        if (!raw) return null;
+        const cached = JSON.parse(raw);
+        if (!cached || !Number.isFinite(Number(cached.balance))) return null;
+        return cached;
+    } catch (error) {
+        console.warn("User cache read skipped:", error);
+        return null;
+    }
+}
+
+function saveUserCache(uid, data = {}) {
+    if (!uid) return;
+    try {
+        const previous = readUserCache(uid) || {};
+        const next = {
+            ...previous,
+            ...data,
+            balance: Number(data.balance ?? previous.balance ?? 0),
+            savedAt: Date.now()
+        };
+        localStorage.setItem(USER_CACHE_PREFIX + uid, JSON.stringify(next));
+    } catch (error) {
+        console.warn("User cache save skipped:", error);
+    }
+}
+
+function showCachedUserData(uid) {
+    const cached = readUserCache(uid);
+    if (!cached) return false;
+
+    currentUserBalance = Number(cached.balance ?? 0);
+    currentUserName = cached.name || "User";
+
+    const nameEl = document.getElementById("user-display-name");
+    const balEl = document.getElementById("wallet-balance");
+
+    if (nameEl) nameEl.innerText = currentUserName;
+    if (balEl) balEl.innerText = currentUserBalance;
+
+    return true;
+}
+
+/* =========================================================
    USER DATA
    ========================================================= */
 
@@ -1903,6 +1947,12 @@ async function fetchUserData(uid) {
                 balEl.innerText =
                     currentUserBalance;
             }
+
+            // Firebase is authoritative; refresh the cached value for the next instant visit.
+            saveUserCache(uid, {
+                name: currentUserName,
+                balance: currentUserBalance
+            });
         }
 
     } catch (e) {
@@ -2553,64 +2603,12 @@ function renderSections() {
 
     grid.innerHTML = cards.length ? cards.join("") :
         '<div class="col-span-2 text-center py-10 text-slate-500 text-xs">কোনো Category পাওয়া যায়নি</div>';
-
-    renderHomeGroups();
 }
 
 window.openSectionFromCard = function(card) {
     if (!card) return;
     window.openSection(card.dataset.sectionId, card.dataset.sectionName || "Category");
 };
-
-/* Render all group banners on the first home screen. */
-function renderHomeGroups() {
-    const section = document.getElementById("home-groups-section");
-    const grid = document.getElementById("home-groups-grid");
-    if (!section || !grid) return;
-
-    const fallbackImage = (globalBanners.find(b => b && b.imageUrl && b.type !== "video") || {}).imageUrl ||
-        "https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg";
-
-    const cards = globalGroups.map(g => {
-        const groupTours = globalTournaments.filter(t =>
-            String(t.groupId || "") === String(g.id) ||
-            (!t.groupId && String(t.groupName || "").trim().toLowerCase() === String(g.name || "").trim().toLowerCase())
-        );
-        const liveCount = groupTours.filter(t =>
-            ["live", "playing", "ongoing_live", "in_progress", "upcoming"]
-                .includes(String(t.status || "").toLowerCase())
-        ).length;
-        const image = g.bannerUrl || g.bannerURL || g.bannerImage || g.banner || g.coverImage || g.cover ||
-            g.imageUrl || g.image || g.thumbnail || g.logoUrl || g.logo || fallbackImage;
-
-        return `
-            <div data-group-id="${escapeHomeHTML(g.id)}"
-                 data-group-name="${escapeHomeHTML(g.name)}"
-                 onclick="openGroupFromCard(this)"
-                 class="glass-card glow-effect rounded-2xl overflow-hidden cursor-pointer shadow-lg min-w-0">
-                <div class="relative w-full h-32 sm:h-36 bg-slate-900 overflow-hidden">
-                    <img src="${escapeHomeHTML(image)}" alt="${escapeHomeHTML(g.name)}"
-                         class="w-full h-full object-cover" loading="eager" decoding="async"
-                         onerror="this.onerror=null;this.src='https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg';">
-                    <div class="absolute inset-0 bg-gradient-to-t from-[#050811] via-black/15 to-transparent"></div>
-                    <div class="absolute bottom-0 left-0 right-0 p-2.5 flex items-end justify-between gap-2">
-                        <div class="min-w-0">
-                            <h4 class="text-sm sm:text-base leading-tight font-extrabold text-white uppercase tracking-wide drop-shadow-md break-words">${escapeHomeHTML(g.name)}</h4>
-                            <span class="text-[10px] sm:text-xs text-emerald-300 font-bold block mt-1 drop-shadow leading-tight">
-                                <i class="fa-solid fa-circle text-[8px] mr-1"></i>${liveCount} Matches Available
-                            </span>
-                        </div>
-                        <div class="w-8 h-8 shrink-0 rounded-lg bg-blue-600/90 border border-blue-300/40 flex items-center justify-center text-white text-sm shadow-lg">
-                            <i class="${escapeHomeHTML(g.icon || "fa-solid fa-fire")}"></i>
-                        </div>
-                    </div>
-                </div>
-            </div>`;
-    });
-
-    grid.innerHTML = cards.join("");
-    section.style.display = cards.length ? "block" : "none";
-}
 
 window.openSection =
     function(secId, secName) {
@@ -2643,8 +2641,6 @@ function renderGroups(secId) {
     if (!grid) return;
 
     document.getElementById("view-sections").style.display = "none";
-    const homeGroupsSection = document.getElementById("home-groups-section");
-    if (homeGroupsSection) homeGroupsSection.style.display = "none";
     document.getElementById("view-groups").style.display = "block";
     document.getElementById("view-tournaments").style.display = "none";
     document.getElementById("back-btn").style.display = "block";
@@ -4100,6 +4096,10 @@ window.submitJoinTournament =
                     currentUserBalance;
             }
 
+            saveUserCache(currentUserUid, {
+                name: currentUserName,
+                balance: currentUserBalance
+            });
 
             showToast(
                 "সফলভাবে টুর্নামেন্টে জয়েন করেছেন!",
