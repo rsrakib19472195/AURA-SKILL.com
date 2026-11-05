@@ -850,6 +850,57 @@ const FINAL_DEFAULT_PHOTO =
     DEFAULT_PROFILE_PHOTO ||
     FALLBACK_PROFILE_PHOTO;
 
+/* =========================================
+   INSTANT PROFILE CACHE
+   Paint last-known profile before Firestore.
+========================================= */
+
+const PROFILE_CACHE_PREFIX = "aura_profile_cache_v1:";
+
+function readProfileCache(uid){
+    try{
+        const raw = localStorage.getItem(PROFILE_CACHE_PREFIX + uid);
+        if(!raw) return null;
+        const cached = JSON.parse(raw);
+        return cached && typeof cached === "object" ? cached : null;
+    }catch(error){
+        console.warn("Profile cache read:", error);
+        return null;
+    }
+}
+
+function saveProfileCache(uid,data){
+    if(!uid || !data) return;
+    try{
+        const cacheData = {
+            uid: data.uid || uid,
+            showName: data.showName || data.name || data.fullName ||
+                      data.displayName || data.username || "User",
+            name: data.name || "",
+            fullName: data.fullName || "",
+            displayName: data.displayName || "",
+            username: data.username || "",
+            referCode: data.referCode || "",
+            photoURL: data.photoURL || data.profilePhoto ||
+                      data.avatar || FINAL_DEFAULT_PHOTO,
+            balance: data.balance ?? 0,
+            winnings: data.winnings ?? data.winningBalance ??
+                      data.winning ?? data.totalWinnings ?? 0,
+            matchesPlayed: data.matchesPlayed ?? data.matches ?? 0,
+            matchesWon: data.matchesWon ?? data.wins ?? 0,
+            totalEarnings: data.totalEarnings ?? data.earnings ??
+                           data.winnings ?? 0,
+            cachedAt: Date.now()
+        };
+        localStorage.setItem(
+            PROFILE_CACHE_PREFIX + uid,
+            JSON.stringify(cacheData)
+        );
+    }catch(error){
+        console.warn("Profile cache save:", error);
+    }
+}
+
 
 /* =========================================
    APP DOWNLOAD LINK
@@ -1389,6 +1440,20 @@ function applyProfile(
         "stat-earnings",
         `৳${earnings}`
     );
+
+    // Keep the latest known values ready for the next instant visit.
+    saveProfileCache(user.uid, {
+        ...data,
+        uid,
+        showName: name,
+        referCode,
+        photoURL: photo,
+        balance,
+        winnings,
+        matchesPlayed: matches,
+        matchesWon: wins,
+        totalEarnings: earnings
+    });
 
 }
 
@@ -1956,9 +2021,21 @@ onAuthStateChanged(
 
 
         /*
-         * PROFILE LOAD STARTS IMMEDIATELY.
-         * BALANCE IS RENDERED FIRST.
+         * INSTANT FIRST PAINT:
+         * Show the last saved profile before waiting for Firestore.
+         * Firestore then refreshes the visible values in background.
          */
+        const cachedProfile = readProfileCache(user.uid);
+
+        if(cachedProfile){
+            applyProfile(user, cachedProfile);
+        }else{
+            // Show identity immediately on first visit; financial values
+            // remain loading until the real Firestore values arrive.
+            setText("user-name", user.displayName || "User");
+            setText("user-uid", `UID : #${user.uid}`);
+            setProfilePhoto(user.photoURL || FINAL_DEFAULT_PHOTO);
+        }
 
         loadProfile(
             user
