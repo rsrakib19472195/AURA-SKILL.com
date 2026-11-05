@@ -437,7 +437,7 @@
 
         </div>
 
-        <div id="sections-grid" class="space-y-3">
+        <div id="sections-grid" class="grid grid-cols-2 gap-3">
             <div id="home-content-loader" class="flex flex-col items-center justify-center py-10 gap-3" role="status" aria-live="polite">
                 <div class="relative w-12 h-12 flex items-center justify-center">
                     <div class="absolute inset-0 rounded-full border-2 border-blue-500/30 border-t-blue-400 animate-spin"></div>
@@ -449,6 +449,13 @@
 
     </div>
 
+    <!-- HOME GROUPS: show every group banner on the first home screen -->
+    <section id="home-groups-section" class="space-y-4" style="display:none;">
+        <div class="flex justify-between items-center px-1">
+            <h3 class="text-xs font-extrabold tracking-widest text-slate-400 uppercase">Select Group</h3>
+        </div>
+        <div id="home-groups-grid" class="grid grid-cols-2 gap-3"></div>
+    </section>
 
     <!-- GROUPS -->
     <div id="view-groups"
@@ -1329,6 +1336,11 @@ onAuthStateChanged(
 
         currentUserUid = user.uid;
 
+        // Paint the last successful home state immediately; Firebase refreshes it in the background.
+        if (renderHomeCache()) {
+            window.__hideAppLoader?.();
+        }
+
         /*
          * Start tournament rendering immediately in parallel with the
          * global-session security check. This avoids waiting for an extra
@@ -1916,18 +1928,13 @@ async function loadAllData() {
 
     try {
 
-        // Priority requests: banners + tournaments only. Category/group data is fetched afterward.
+        // Fetch every homepage dataset together so banners, categories and groups
+        // can be painted in one pass instead of waiting for a second request phase.
         const [homePageSnap, tourSnap] = await Promise.all([
             getDoc(doc(db, "settings", "homePage")).catch(() => ({ exists:() => false })),
-            getDocs(collection(db, "tournaments")).catch(() => ({ forEach:() => {} }))
-        ]);
-        const emptySnapshot = { forEach:() => {} };
-        const oldSecSnap = emptySnapshot;
-        const newSecSnap = emptySnapshot;
-        const oldGroupSnap = emptySnapshot;
-        const newGroupSnap = emptySnapshot;
-
-
+            getDocs(collection(db, "tournaments")).catch(() => ({ forEach:() => {} })),
+            loadSecondarySectionsAndGroups()
+        ]).then(([home, tournaments]) => [home, tournaments]);
         /* -----------------------------------------
            BANNERS
         ----------------------------------------- */
@@ -1981,142 +1988,6 @@ async function loadAllData() {
             }
         }
 
-
-        /* -----------------------------------------
-           SECTIONS
-        ----------------------------------------- */
-
-        const sectionMap =
-            new Map();
-
-
-        [
-            oldSecSnap,
-            newSecSnap
-        ].forEach(snap => {
-
-            if (
-                snap &&
-                typeof snap.forEach ===
-                "function"
-            ) {
-
-                snap.forEach(d => {
-
-                    const data =
-                        d.data() || {};
-
-                    if (
-                        data.active ===
-                        false
-                    ) {
-                        return;
-                    }
-
-                    sectionMap.set(
-                        d.id,
-                        {
-                            id:d.id,
-                            ...data
-                        }
-                    );
-
-                });
-            }
-        });
-
-
-        globalSections =
-            Array.from(
-                sectionMap.values()
-            ).map(sec => ({
-
-                ...sec,
-
-                name:
-                    sec.name ||
-                    sec.title ||
-                    "Tournament Section",
-
-                icon:
-                    sec.icon ||
-                    "fa-solid fa-gamepad"
-
-            }));
-
-
-        /* -----------------------------------------
-           GROUPS
-        ----------------------------------------- */
-
-        const groupMap =
-            new Map();
-
-
-        [
-            oldGroupSnap,
-            newGroupSnap
-        ].forEach(snap => {
-
-            if (
-                snap &&
-                typeof snap.forEach ===
-                "function"
-            ) {
-
-                snap.forEach(d => {
-
-                    const data =
-                        d.data() || {};
-
-                    if (
-                        data.active ===
-                        false
-                    ) {
-                        return;
-                    }
-
-                    groupMap.set(
-                        d.id,
-                        {
-                            id:d.id,
-                            ...data
-                        }
-                    );
-
-                });
-            }
-        });
-
-
-        globalGroups =
-            Array.from(
-                groupMap.values()
-            ).map(g => ({
-
-                ...g,
-
-                sectionId:
-                    g.sectionId ||
-                    g.section ||
-                    g.sectionID ||
-                    g.parentSectionId ||
-                    "",
-
-                name:
-                    g.name ||
-                    g.groupName ||
-                    g.title ||
-                    "Tournament Group",
-
-                logo:
-                    g.logo ||
-                    g.logoUrl ||
-                    g.image ||
-                    g.imageUrl ||
-                    ""
-
-            }));
 
 
         /* -----------------------------------------
@@ -2299,17 +2170,10 @@ async function loadAllData() {
         });
 
 
+        // Paint all homepage content together, then save one complete cache snapshot.
         renderBanners();
-
-        // Keep a small branded loader visible instead of an empty category area.
-        // Category/group data loads in the background and renderSections() replaces the loader.
-        loadSecondarySectionsAndGroups().catch(err => {
-            console.error("Secondary home data error:", err);
-            const grid = document.getElementById("sections-grid");
-            if (grid && !globalSections.length) {
-                grid.innerHTML = '<div class="flex flex-col items-center justify-center py-8 gap-2"><img src="https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg" alt="Aura Skill" class="w-10 h-10 rounded-full object-cover"><p class="text-xs text-slate-500">Category load হচ্ছে না। আবার চেষ্টা করুন।</p><button onclick="loadSecondarySectionsAndGroups()" class="text-xs text-blue-400 font-bold">Retry</button></div>';
-            }
-        });
+        renderSections();
+        saveHomeCache();
 
     } catch (e) {
 
@@ -2325,6 +2189,56 @@ async function loadAllData() {
     }
 }
 
+
+/* =========================================================
+   INSTANT HOME CACHE (stale-while-revalidate)
+   ========================================================= */
+const HOME_CACHE_VERSION = 3;
+const HOME_CACHE_KEY = "aura_home_cache_v" + HOME_CACHE_VERSION;
+
+function escapeHomeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({
+        "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+    }[ch]));
+}
+
+function saveHomeCache() {
+    try {
+        localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({
+            version: HOME_CACHE_VERSION,
+            savedAt: Date.now(),
+            sections: globalSections,
+            groups: globalGroups,
+            tournaments: globalTournaments,
+            banners: globalBanners
+        }));
+    } catch (error) {
+        console.warn("Home cache save skipped:", error);
+    }
+}
+
+function renderHomeCache() {
+    try {
+        const raw = localStorage.getItem(HOME_CACHE_KEY);
+        if (!raw) return false;
+        const cached = JSON.parse(raw);
+        if (!cached || ![2, HOME_CACHE_VERSION].includes(cached.version) ||
+            !Array.isArray(cached.sections) ||
+            !Array.isArray(cached.groups) ||
+            !Array.isArray(cached.tournaments)) return false;
+
+        globalSections = cached.sections;
+        globalGroups = cached.groups;
+        globalTournaments = cached.tournaments;
+        globalBanners = Array.isArray(cached.banners) ? cached.banners : [];
+        renderBanners();
+        renderSections();
+        return true;
+    } catch (error) {
+        console.warn("Home cache read skipped:", error);
+        return false;
+    }
+}
 
 /* =========================================================
    SECONDARY HOME DATA (BACKGROUND)
@@ -2367,7 +2281,8 @@ async function loadSecondarySectionsAndGroups() {
         ...g,
         sectionId: g.sectionId || g.section || g.sectionID || g.parentSectionId || "",
         name: g.name || g.groupName || g.title || "Tournament Group",
-        logo: g.logo || g.logoUrl || g.image || g.imageUrl || ""
+        icon: g.icon || "fa-solid fa-fire",
+        bannerUrl: g.bannerUrl || g.bannerURL || g.bannerImage || g.banner || g.coverImage || g.cover || g.imageUrl || g.image || g.photo || g.thumbnail || g.logoUrl || g.logo || ""
     }));
 
     globalTournaments.forEach(t => {
@@ -2377,7 +2292,7 @@ async function loadSecondarySectionsAndGroups() {
             if (found) t.groupId = found.id;
         }
     });
-    renderSections();
+    // Rendering and cache saving happen once all homepage datasets are ready.
 }
 
 
@@ -2503,10 +2418,9 @@ function renderBanners() {
                 img.alt =
                     "Banner";
 
-                img.loading =
-                    i === 0
-                        ? "eager"
-                        : "lazy";
+                img.loading = "eager";
+                img.decoding = "async";
+                if (i === 0) img.fetchPriority = "high";
 
                 wrap.appendChild(
                     img
@@ -2587,132 +2501,116 @@ function renderBanners() {
    ========================================================= */
 
 function renderSections() {
+    const grid = document.getElementById("sections-grid");
+    if (!grid) return;
 
-    const grid =
-        document.getElementById(
-            "sections-grid"
-        );
+    document.getElementById("view-sections").style.display = "block";
+    document.getElementById("view-groups").style.display = "none";
+    document.getElementById("view-tournaments").style.display = "none";
+    document.getElementById("back-btn").style.display = "none";
 
-    if (!grid) {
-        return;
-    }
+    const fallbackImage = (globalBanners.find(b => b && b.imageUrl && b.type !== "video") || {}).imageUrl ||
+        "https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg";
 
+    const cards = globalSections.map(sec => {
+        const groupIds = new Set(globalGroups
+            .filter(g => String(g.sectionId) === String(sec.id))
+            .map(g => String(g.id)));
 
-    grid.innerHTML =
-        "";
+        const liveCount = globalTournaments.filter(t =>
+            groupIds.has(String(t.groupId || "")) &&
+            ["live", "playing", "ongoing_live", "in_progress", "upcoming"]
+                .includes(String(t.status || "").toLowerCase())
+        ).length;
 
+        const image = sec.bannerUrl || sec.bannerURL || sec.bannerImage || sec.banner || sec.coverImage || sec.cover ||
+            sec.imageUrl || sec.image || sec.logoUrl || sec.logo || fallbackImage;
 
-    document.getElementById(
-        "view-sections"
-    ).style.display =
-        "block";
-
-
-    document.getElementById(
-        "view-groups"
-    ).style.display =
-        "none";
-
-
-    document.getElementById(
-        "view-tournaments"
-    ).style.display =
-        "none";
-
-
-    document.getElementById(
-        "back-btn"
-    ).style.display =
-        "none";
-
-
-    globalSections.forEach(
-        sec => {
-
-            const groupsInSec =
-                globalGroups
-                    .filter(
-                        g =>
-                            String(
-                                g.sectionId
-                            ) ===
-                            String(
-                                sec.id
-                            )
-                    )
-                    .map(
-                        g =>
-                            g.id
-                    );
-
-
-            const liveCount =
-                globalTournaments
-                    .filter(
-                        t =>
-                            groupsInSec.includes(
-                                t.groupId
-                            ) &&
-                            [
-                                "live",
-                                "playing",
-                                "ongoing_live",
-                                "in_progress",
-                                "upcoming"
-                            ].includes(
-                                String(
-                                    t.status || ""
-                                ).toLowerCase()
-                            )
-                    )
-                    .length;
-
-
-            grid.innerHTML += `
-
-                <div
-                    onclick="openSection('${sec.id}', '${String(sec.name).replace(/'/g,"&#39;")}')"
-                    class="glass-card glow-effect rounded-2xl p-4 cursor-pointer flex items-center justify-between shadow-lg">
-
-                    <div class="flex items-center space-x-4 pointer-events-none">
-
-                        <div class="w-14 h-14 rounded-xl bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 text-2xl">
-
-                            <i class="${sec.icon || "fa-solid fa-gamepad"}"></i>
-
-                        </div>
-
-                        <div>
-
-                            <h4 class="text-base font-bold text-white">
-                                ${sec.name}
-                            </h4>
-
-                            <span class="text-[11px] text-emerald-400 font-semibold block mt-0.5">
-
-                                <i class="fa-solid fa-circle text-[8px] mr-1"></i>
-
-                                ${liveCount} Matches Available
-
+        return `
+            <div data-section-id="${escapeHomeHTML(sec.id)}"
+                 data-section-name="${escapeHomeHTML(sec.name)}"
+                 onclick="openSectionFromCard(this)"
+                 class="glass-card glow-effect rounded-2xl overflow-hidden cursor-pointer shadow-lg min-w-0">
+                <div class="relative w-full h-32 sm:h-36 bg-slate-900 overflow-hidden">
+                    <img src="${escapeHomeHTML(image)}" alt="${escapeHomeHTML(sec.name)}"
+                         class="w-full h-full object-cover" loading="lazy"
+                         onerror="this.onerror=null;this.src='https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg';">
+                    <div class="absolute inset-0 bg-gradient-to-t from-[#050811] via-black/15 to-transparent"></div>
+                    <div class="absolute bottom-0 left-0 right-0 p-2.5 flex items-end justify-between gap-2">
+                        <div class="min-w-0">
+                            <h4 class="text-sm sm:text-base leading-tight font-extrabold text-white uppercase tracking-wide drop-shadow-md break-words">${escapeHomeHTML(sec.name)}</h4>
+                            <span class="text-[10px] sm:text-xs text-emerald-300 font-bold block mt-1 drop-shadow leading-tight">
+                                <i class="fa-solid fa-circle text-[8px] mr-1"></i>${liveCount} Matches Available
                             </span>
-
                         </div>
-
+                        <div class="w-8 h-8 shrink-0 rounded-lg bg-blue-600/90 border border-blue-300/40 flex items-center justify-center text-white text-sm shadow-lg">
+                            <i class="${escapeHomeHTML(sec.icon || "fa-solid fa-gamepad")}"></i>
+                        </div>
                     </div>
-
-                    <div class="text-slate-500 text-sm pointer-events-none">
-
-                        <i class="fa-solid fa-chevron-right"></i>
-
-                    </div>
-
                 </div>
+            </div>`;
+    });
 
-            `;
-        }
-    );
+    grid.innerHTML = cards.length ? cards.join("") :
+        '<div class="col-span-2 text-center py-10 text-slate-500 text-xs">কোনো Category পাওয়া যায়নি</div>';
+
+    renderHomeGroups();
 }
 
+window.openSectionFromCard = function(card) {
+    if (!card) return;
+    window.openSection(card.dataset.sectionId, card.dataset.sectionName || "Category");
+};
+
+/* Render all group banners on the first home screen. */
+function renderHomeGroups() {
+    const section = document.getElementById("home-groups-section");
+    const grid = document.getElementById("home-groups-grid");
+    if (!section || !grid) return;
+
+    const fallbackImage = (globalBanners.find(b => b && b.imageUrl && b.type !== "video") || {}).imageUrl ||
+        "https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg";
+
+    const cards = globalGroups.map(g => {
+        const groupTours = globalTournaments.filter(t =>
+            String(t.groupId || "") === String(g.id) ||
+            (!t.groupId && String(t.groupName || "").trim().toLowerCase() === String(g.name || "").trim().toLowerCase())
+        );
+        const liveCount = groupTours.filter(t =>
+            ["live", "playing", "ongoing_live", "in_progress", "upcoming"]
+                .includes(String(t.status || "").toLowerCase())
+        ).length;
+        const image = g.bannerUrl || g.bannerURL || g.bannerImage || g.banner || g.coverImage || g.cover ||
+            g.imageUrl || g.image || g.thumbnail || g.logoUrl || g.logo || fallbackImage;
+
+        return `
+            <div data-group-id="${escapeHomeHTML(g.id)}"
+                 data-group-name="${escapeHomeHTML(g.name)}"
+                 onclick="openGroupFromCard(this)"
+                 class="glass-card glow-effect rounded-2xl overflow-hidden cursor-pointer shadow-lg min-w-0">
+                <div class="relative w-full h-32 sm:h-36 bg-slate-900 overflow-hidden">
+                    <img src="${escapeHomeHTML(image)}" alt="${escapeHomeHTML(g.name)}"
+                         class="w-full h-full object-cover" loading="eager" decoding="async"
+                         onerror="this.onerror=null;this.src='https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg';">
+                    <div class="absolute inset-0 bg-gradient-to-t from-[#050811] via-black/15 to-transparent"></div>
+                    <div class="absolute bottom-0 left-0 right-0 p-2.5 flex items-end justify-between gap-2">
+                        <div class="min-w-0">
+                            <h4 class="text-sm sm:text-base leading-tight font-extrabold text-white uppercase tracking-wide drop-shadow-md break-words">${escapeHomeHTML(g.name)}</h4>
+                            <span class="text-[10px] sm:text-xs text-emerald-300 font-bold block mt-1 drop-shadow leading-tight">
+                                <i class="fa-solid fa-circle text-[8px] mr-1"></i>${liveCount} Matches Available
+                            </span>
+                        </div>
+                        <div class="w-8 h-8 shrink-0 rounded-lg bg-blue-600/90 border border-blue-300/40 flex items-center justify-center text-white text-sm shadow-lg">
+                            <i class="${escapeHomeHTML(g.icon || "fa-solid fa-fire")}"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+    });
+
+    grid.innerHTML = cards.join("");
+    section.style.display = cards.length ? "block" : "none";
+}
 
 window.openSection =
     function(secId, secName) {
@@ -2741,139 +2639,70 @@ window.openSection =
    ========================================================= */
 
 function renderGroups(secId) {
+    const grid = document.getElementById("groups-grid");
+    if (!grid) return;
 
-    const grid =
-        document.getElementById(
-            "groups-grid"
+    document.getElementById("view-sections").style.display = "none";
+    const homeGroupsSection = document.getElementById("home-groups-section");
+    if (homeGroupsSection) homeGroupsSection.style.display = "none";
+    document.getElementById("view-groups").style.display = "block";
+    document.getElementById("view-tournaments").style.display = "none";
+    document.getElementById("back-btn").style.display = "block";
+
+    grid.classList.remove("space-y-3");
+    grid.classList.add("grid", "grid-cols-2", "gap-3");
+
+    const fallbackImage = (globalBanners.find(b => b && b.imageUrl && b.type !== "video") || {}).imageUrl ||
+        "https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg";
+
+    const groups = globalGroups.filter(g => String(g.sectionId) === String(secId));
+    const cards = groups.map(g => {
+        const groupTours = globalTournaments.filter(t =>
+            String(t.groupId || "") === String(g.id) ||
+            (!t.groupId && String(t.groupName || "").trim().toLowerCase() === String(g.name || "").trim().toLowerCase())
         );
 
-    if (!grid) {
-        return;
-    }
+        const liveCount = groupTours.filter(t =>
+            ["live", "playing", "ongoing_live", "in_progress", "upcoming"]
+                .includes(String(t.status || "").toLowerCase())
+        ).length;
 
+        const image = g.bannerUrl || g.bannerURL || g.bannerImage || g.banner || g.coverImage || g.cover ||
+            g.imageUrl || g.image || g.thumbnail || g.logoUrl || g.logo || fallbackImage;
 
-    grid.innerHTML =
-        "";
-
-
-    document.getElementById(
-        "view-sections"
-    ).style.display =
-        "none";
-
-
-    document.getElementById(
-        "view-groups"
-    ).style.display =
-        "block";
-
-
-    document.getElementById(
-        "back-btn"
-    ).style.display =
-        "block";
-
-
-    const groups =
-        globalGroups.filter(
-            g =>
-                String(
-                    g.sectionId
-                ) ===
-                String(
-                    secId
-                )
-        );
-
-
-    groups.forEach(g => {
-
-        const groupTours =
-            globalTournaments.filter(
-                t =>
-                    String(
-                        t.groupId || ""
-                    ) ===
-                    String(
-                        g.id
-                    ) ||
-                    (
-                        !t.groupId &&
-                        String(
-                            t.groupName || ""
-                        )
-                        .trim()
-                        .toLowerCase() ===
-                        String(
-                            g.name || ""
-                        )
-                        .trim()
-                        .toLowerCase()
-                    )
-            );
-
-
-        const liveCount =
-            groupTours.filter(
-                t =>
-                    [
-                        "live",
-                        "playing",
-                        "ongoing_live",
-                        "in_progress",
-                        "upcoming"
-                    ].includes(
-                        String(
-                            t.status || ""
-                        ).toLowerCase()
-                    )
-            ).length;
-
-
-        grid.innerHTML += `
-
-            <div
-                onclick="openGroup('${g.id}', '${String(g.name).replace(/'/g,"&#39;")}')"
-                class="glass-card glow-effect rounded-2xl p-4 cursor-pointer flex items-center justify-between shadow-lg">
-
-                <div class="flex items-center space-x-4 pointer-events-none">
-
-                    <div class="w-14 h-14 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-blue-400 text-xl">
-
-                        <i class="fa-solid fa-fire"></i>
-
+        return `
+            <div data-group-id="${escapeHomeHTML(g.id)}"
+                 data-group-name="${escapeHomeHTML(g.name)}"
+                 onclick="openGroupFromCard(this)"
+                 class="glass-card glow-effect rounded-2xl overflow-hidden cursor-pointer shadow-lg min-w-0">
+                <div class="relative w-full h-32 sm:h-36 bg-slate-900 overflow-hidden">
+                    <img src="${escapeHomeHTML(image)}" alt="${escapeHomeHTML(g.name)}"
+                         class="w-full h-full object-cover" loading="lazy"
+                         onerror="this.onerror=null;this.src='https://videotourl.com/images/1789792991627-2a906ffa-fbc0-4f79-9d9b-8dddb80ca667.jpg';">
+                    <div class="absolute inset-0 bg-gradient-to-t from-[#050811] via-black/15 to-transparent"></div>
+                    <div class="absolute bottom-0 left-0 right-0 p-2.5 flex items-end justify-between gap-2">
+                        <div class="min-w-0">
+                            <h4 class="text-sm sm:text-base leading-tight font-extrabold text-white uppercase tracking-wide drop-shadow-md break-words">${escapeHomeHTML(g.name)}</h4>
+                            <span class="text-[10px] sm:text-xs text-emerald-300 font-bold block mt-1 drop-shadow leading-tight">
+                                <i class="fa-solid fa-circle text-[8px] mr-1"></i>${liveCount} Matches Available
+                            </span>
+                        </div>
+                        <div class="w-8 h-8 shrink-0 rounded-lg bg-blue-600/90 border border-blue-300/40 flex items-center justify-center text-white text-sm shadow-lg">
+                            <i class="${escapeHomeHTML(g.icon || "fa-solid fa-fire")}"></i>
+                        </div>
                     </div>
-
-                    <div>
-
-                        <h4 class="text-base font-bold text-white">
-                            ${g.name}
-                        </h4>
-
-                        <span class="text-[11px] text-blue-400 font-semibold block mt-0.5">
-
-                            <i class="fa-solid fa-gamepad mr-1"></i>
-
-                            ${liveCount} Matches Active
-
-                        </span>
-
-                    </div>
-
                 </div>
-
-                <div class="text-slate-500 text-sm pointer-events-none">
-
-                    <i class="fa-solid fa-chevron-right"></i>
-
-                </div>
-
-            </div>
-
-        `;
+            </div>`;
     });
+
+    grid.innerHTML = cards.length ? cards.join("") :
+        '<div class="col-span-2 text-center py-10 text-slate-500 text-xs">কোনো Group পাওয়া যায়নি</div>';
 }
 
+window.openGroupFromCard = function(card) {
+    if (!card) return;
+    window.openGroup(card.dataset.groupId, card.dataset.groupName || "Group");
+};
 
 window.openGroup =
     function(groupId, groupName) {
@@ -3067,6 +2896,8 @@ function renderTournaments(groupId) {
     ).style.display =
         "none";
 
+    const homeGroupsSection = document.getElementById("home-groups-section");
+    if (homeGroupsSection) homeGroupsSection.style.display = "none";
 
     document.getElementById(
         "view-tournaments"
