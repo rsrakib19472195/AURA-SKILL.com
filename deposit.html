@@ -453,7 +453,7 @@ import { onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.8.0/fi
 
 import {
     collection, addDoc, doc, getDoc, getDocs, query, where, limit,
-    updateDoc, onSnapshot, serverTimestamp, increment, runTransaction
+    updateDoc, onSnapshot, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js';
 
 /* CONSTANTS */
@@ -1148,82 +1148,40 @@ window.verifyTransaction = async function() {
 
         currentTransactionId = transactionRef.id;
 
-        const twixoRef = collection(db,'twixoMessages');
-        const qTrx = query(twixoRef,where('trx_id','==',trx));
-        const twixoSnap = await getDocs(qTrx);
-
-        if (twixoSnap.empty) {
-            const reason = 'ট্রানজেকশন আইডিটি সিস্টেমের মেসেজে পাওয়া যায়নি!';
-            await updateDoc(doc(db,'transactions',currentTransactionId),{status:'rejected',rejectReason:reason});
-            showToast("Error: ট্রানজেকশন আইডিটি সিস্টেমের মেসেজে পাওয়া যায়নি!","error");
-
-            currentTransactionData = {
-                id:currentTransactionId,userId:currentUser.uid,amount:currentAmount,
-                gateway:selectedGateway,trxId:trx,invoice:invoiceNo,status:'rejected',rejectReason:reason
-            };
-
-            sendOneSignalPush(currentUser.uid,"ডিপোজিট রিজেক্টেড ❌",`আপনার ৳${currentAmount} ডিপোজিট ট্রানজেকশন আইডি ভেরিফিকেশনে ব্যর্থ হয়েছে।`);
-            showStatusScreen(currentTransactionData);
-            listenTransactionStatus(currentTransactionId);
-            return;
-        }
-
-        let isValid = false;
-        twixoSnap.forEach(docSnap => {
-            const data = docSnap.data();
-            const msgText = data.message || '';
-            const isAmountMatch = Number(data.amount) === currentAmount;
-
-            let isKeywordMatch = false;
-            if (selectedGateway.toLowerCase() === 'nagad') {
-                isKeywordMatch = msgText.includes('Nagad Transaction');
-            } else if (selectedGateway.toLowerCase() === 'bkash') {
-                isKeywordMatch = msgText.includes('Bkash Transaction');
-            }
-
-            if (isAmountMatch && isKeywordMatch) isValid = true;
+        const idToken = await currentUser.getIdToken();
+        const response = await fetch('https://rs-reader-api.tahmidjod19.workers.dev/deposit', {
+            method:'POST',
+            headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},
+            body:JSON.stringify({
+                provider:selectedGateway,
+                trxId:trx,
+                amount:currentAmount,
+                transactionDocId:currentTransactionId
+            })
         });
-
-        if (isValid) {
-            const txDocRef = doc(db,'transactions',currentTransactionId);
-            const userDocRef = doc(db,'users',currentUser.uid);
-
-            await runTransaction(db,async transaction => {
-                const txSnap = await transaction.get(txDocRef);
-                if (!txSnap.exists()) return;
-
-                const txData = txSnap.data();
-                if (normalizeStatus(txData.status) !== 'approved' && !txData.balanceAdded) {
-                    transaction.update(txDocRef,{status:'approved',balanceAdded:true});
-                    transaction.update(userDocRef,{balance:increment(currentAmount)});
-                }
-            });
-
-            showBrowserNotification('ডিপোজিট সফল!',`আপনার ৳${currentAmount} ডিপোজিট সফলভাবে অনুমোদিত হয়েছে।`);
-            sendOneSignalPush(currentUser.uid,'ডিপোজিট সফল! 🎉',`আপনার ৳${currentAmount} ডিপোজিট সফলভাবে অনুমোদিত হয়েছে এবং ওয়ালেটে যোগ হয়েছে।`);
-
-            currentTransactionData = {
-                id:currentTransactionId,userId:currentUser.uid,amount:currentAmount,
-                gateway:selectedGateway,trxId:trx,invoice:invoiceNo,status:'approved'
-            };
-
-            showToast('পেমেন্ট সফল! Success Page দেখানো হচ্ছে।','success');
-            showSuccessScreen(currentTransactionData);
-
-        } else {
-            const reason = 'আপনার পেমেন্টের তথ্য যাচাই করা যায়নি। অনুগ্রহ করে Transaction ID ও পেমেন্টের পরিমাণ পুনরায় পরীক্ষা করুন। প্রয়োজন হলে Admin Review-এ অনুরোধ পাঠান।';
-            await updateDoc(doc(db,'transactions',currentTransactionId),{status:'rejected',rejectReason:reason});
-            showToast("অ্যামাউন্ট অথবা মেসেজ ডাটার সাথে মিলেনি, ট্রানজেকশন রিজেক্ট করা হয়েছে!","error");
-
-            currentTransactionData = {
-                id:currentTransactionId,userId:currentUser.uid,amount:currentAmount,
-                gateway:selectedGateway,trxId:trx,invoice:invoiceNo,status:'rejected',rejectReason:reason
-            };
-
-            sendOneSignalPush(currentUser.uid,'ডিপোজিট রিজেক্টেড ❌',`আপনার ৳${currentAmount} ডিপোজিটের অ্যামাউন্ট বা তথ্য মিলেনি।`);
-            showStatusScreen(currentTransactionData);
-            listenTransactionStatus(currentTransactionId);
+        const result = await response.json();
+        if (!response.ok || result.credited !== true) {
+            const reason = result.error || 'Cloudflare verification failed';
+            if ([404,422,409].includes(response.status)) {
+                await updateDoc(doc(db,'transactions',currentTransactionId),{status:'rejected',rejectReason:reason});
+                currentTransactionData = {id:currentTransactionId,userId:currentUser.uid,amount:currentAmount,gateway:selectedGateway,trxId:trx,invoice:invoiceNo,status:'rejected',rejectReason:reason};
+                showToast(reason,'error');
+                sendOneSignalPush(currentUser.uid,'ডিপোজিট রিজেক্টেড ❌',`আপনার ৳${currentAmount} ডিপোজিট যাচাই করা যায়নি।`);
+                showStatusScreen(currentTransactionData);
+                listenTransactionStatus(currentTransactionId);
+                return;
+            }
+            throw new Error(reason);
         }
+
+        currentTransactionData = {
+            id:currentTransactionId,userId:currentUser.uid,amount:currentAmount,
+            gateway:selectedGateway,trxId:trx,invoice:invoiceNo,status:'approved',balanceAdded:true
+        };
+        showBrowserNotification('ডিপোজিট সফল!',`আপনার ৳${currentAmount} ডিপোজিট সফলভাবে অনুমোদিত হয়েছে।`);
+        sendOneSignalPush(currentUser.uid,'ডিপোজিট সফল! 🎉',`আপনার ৳${currentAmount} ডিপোজিট সফলভাবে অনুমোদিত হয়েছে এবং ওয়ালেটে যোগ হয়েছে।`);
+        showToast('পেমেন্ট সফল! Success Page দেখানো হচ্ছে।','success');
+        showSuccessScreen(currentTransactionData);
     } catch(error) {
         console.error('Deposit submit error:',error);
         showToast('Deposit request submit করা যায়নি। আবার চেষ্টা করুন।','error');
@@ -1385,76 +1343,32 @@ window.retryPayment = async function() {
         retryBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Verifying...';
     }
     try {
-        const trx = String(currentTransactionData.trxId || currentTransactionData.transactionId || '').toUpperCase().replace(/\s+/g,'');
-        const twixoSnap = await getDocs(query(collection(db,'twixoMessages'),where('trx_id','==',trx)));
-        let valid = false;
-        twixoSnap.forEach(ds => {
-            const data = ds.data() || {};
-            const amountMatch = Number(data.amount) === Number(currentTransactionData.amount || currentAmount);
-            const message = String(data.message || '');
-            const gatewayMatch = String(currentTransactionData.gateway || selectedGateway).toLowerCase() === 'nagad'
-                ? message.includes('Nagad Transaction') : message.includes('Bkash Transaction');
-            if (amountMatch && gatewayMatch && data.consent === true && String(data.type || '').toLowerCase() === 'sms') valid = true;
+        const idToken = await currentUser.getIdToken();
+        const response = await fetch('https://rs-reader-api.tahmidjod19.workers.dev/deposit', {
+            method:'POST',
+            headers:{'Content-Type':'application/json','Authorization':'Bearer '+idToken},
+            body:JSON.stringify({
+                provider:currentTransactionData.gateway || selectedGateway,
+                trxId:currentTransactionData.trxId || currentTransactionData.transactionId,
+                amount:Number(currentTransactionData.amount || currentAmount),
+                transactionDocId:currentTransactionId
+            })
         });
-        const txRef = doc(db,'transactions',currentTransactionId);
-        if (valid) {
-            const userRef = doc(db,'users',currentUser.uid);
-            await runTransaction(db,async transaction => {
-                const snap = await transaction.get(txRef);
-                if (!snap.exists()) throw new Error('Transaction not found');
-                const data = snap.data();
-                if (normalizeStatus(data.status) === 'approved' || data.balanceAdded) return;
-                transaction.update(txRef,{status:'approved',balanceAdded:true,retryVerifyAttempts:rejectedVerifyAttempts});
-                transaction.update(userRef,{balance:increment(Number(data.amount || currentAmount))});
-            });
-            currentTransactionData.status = 'approved';
-            currentTransactionData.balanceAdded = true;
-            showToast('Payment verified successfully!','success');
-            showSuccessScreen(currentTransactionData);
-        } else {
-            await updateDoc(txRef,{status:'rejected',rejectReason:'আপনার পেমেন্টের তথ্য যাচাই করা যায়নি। অনুগ্রহ করে Transaction ID ও পেমেন্টের পরিমাণ পুনরায় পরীক্ষা করুন। প্রয়োজন হলে Admin Review-এ অনুরোধ পাঠান।',retryVerifyAttempts:rejectedVerifyAttempts});
-            currentTransactionData.status = 'rejected';
-            currentTransactionData.retryVerifyAttempts = rejectedVerifyAttempts;
-            showToast(`Verify ব্যর্থ হয়েছে (${rejectedVerifyAttempts}/3)।`,'error');
-            showStatusScreen(currentTransactionData);
-        }
+        const result = await response.json();
+        if (!response.ok || result.credited !== true) throw new Error(result.error || 'Verification failed');
+        currentTransactionData.status = 'approved';
+        currentTransactionData.balanceAdded = true;
+        showToast('Payment verified successfully!','success');
+        showSuccessScreen(currentTransactionData);
     } catch(err) {
-        console.error('Retry verify error:',err);
-        showToast('Verify করা যায়নি। আবার চেষ্টা করুন।','error');
+        console.error('Cloudflare retry verification error:',err);
+        showToast(err.message || 'Verify করা যায়নি। আবার চেষ্টা করুন।','error');
+        showStatusScreen(currentTransactionData);
     } finally {
         if (retryBtn) {
             retryBtn.innerHTML = `<i class="fa-solid fa-shield-check"></i> Verify Again (${rejectedVerifyAttempts}/3)`;
             retryBtn.disabled = rejectedVerifyAttempts >= 3;
         }
-    }
-};
-
-/* SEND TO ADMIN REVIEW */
-window.sendToAdminReview = async function() {
-    if (!currentTransactionId) {
-        showToast('কোনো ট্রানজেকশন পাওয়া যায়নি!','error');
-        return;
-    }
-
-    try {
-        const txDocRef = doc(db,'transactions',currentTransactionId);
-        await updateDoc(txDocRef,{
-            status:'pending',
-            rejectReason:null,
-            reviewReason:null,
-            sentToAdminAt:serverTimestamp()
-        });
-
-        showToast('অ্যাডমিনের কাছে রিভিউয়ের জন্য পাঠানো হয়েছে!','success');
-
-        if (currentTransactionData) {
-            currentTransactionData.status = 'pending';
-            showStatusScreen(currentTransactionData);
-            listenTransactionStatus(currentTransactionId);
-        }
-    } catch(err) {
-        console.error('Admin review update error:',err);
-        showToast('রিকোয়েস্ট পাঠানো যায়নি, আবার চেষ্টা করুন।','error');
     }
 };
 
@@ -1474,28 +1388,6 @@ function listenTransactionStatus(id) {
         currentTransactionData = {id,...data};
 
         const normalized = normalizeStatus(data.status);
-        if (['approved','success','completed','complete','paid'].includes(normalized) && !data.balanceAdded && currentUser) {
-            try {
-                const txDocRef = doc(db,'transactions',id);
-                const userDocRef = doc(db,'users',currentUser.uid);
-
-                await runTransaction(db,async transaction => {
-                    const txSnap = await transaction.get(txDocRef);
-                    if (!txSnap.exists()) return;
-
-                    const txData = txSnap.data();
-                    if (normalizeStatus(txData.status) === normalized && !txData.balanceAdded) {
-                        transaction.update(txDocRef,{balanceAdded:true});
-                        transaction.update(userDocRef,{balance:increment(Number(txData.amount || 0))});
-                    }
-                });
-
-                playSuccessSound();
-                showBrowserNotification('ডিপোজিট সফল!',`আপনার ৳${data.amount || currentAmount} ডিপোজিট সফলভাবে অনুমোদিত হয়েছে।`);
-            } catch(err) {
-                console.error('Realtime balance update error:',err);
-            }
-        }
 
         applyStatusUI(data.status,currentTransactionData);
 
