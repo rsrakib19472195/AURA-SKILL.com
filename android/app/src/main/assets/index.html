@@ -1,7 +1,59 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#07130d"><title>RAWSUBE</title>
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#0b0f1a"><title>RAWSUBE</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-storage-compat.js"></script>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f6f9f6;color:#132018;font:15px system-ui}.app{max-width:720px;margin:auto;min-height:100dvh;background:white;padding-bottom:72px}.top{height:56px;display:flex;align-items:center;justify-content:space-between;padding:0 17px;border-bottom:1px solid #e6eee7;position:sticky;top:0;background:white;z-index:4}.brand{font-size:23px;font-weight:900}.brand b{color:#16a34a}.tabs{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,720px);height:66px;background:white;border-top:1px solid #e3ebe5;display:flex;justify-content:space-around;align-items:center;z-index:9}.tab{background:none;color:#77847a;font-size:10px;display:grid;justify-items:center;gap:2px}.tab i{font-size:23px;font-style:normal}.tab.active{color:#16a34a;font-weight:800}.tab.create i{background:#16a34a;color:white;border-radius:10px;padding:1px 10px;font-size:26px}.page{display:none}.page.active{display:block}.chips{display:flex;gap:8px;padding:12px 15px;overflow:auto}.chip{border:1px solid #dce8df;border-radius:20px;padding:7px 14px;background:white;white-space:nowrap}.chip.on{background:#10251a;color:white}.video{border-bottom:8px solid #f2f5f2;padding-bottom:12px}.video video{width:100%;aspect-ratio:16/9;object-fit:contain;background:#101810}.info{padding:8px 14px;display:flex;gap:10px}.avatar{width:38px;height:38px;border-radius:50%;background:#dff3e4;color:#16733a;display:grid;place-items:center;font-weight:900;flex:none}.muted{color:#829087;font-size:12px}.title{font-weight:750}.actions{display:flex;gap:18px;margin-top:8px}.link{background:none;color:#16823c;font-weight:700}.short{background:#07130d;color:white;min-height:calc(100dvh - 122px);position:relative}.short video{width:100%;height:calc(100dvh - 122px);object-fit:contain;background:#000}.overlay{position:absolute;bottom:20px;left:14px;right:80px;text-shadow:0 1px 4px black}.shortActions{position:absolute;right:12px;bottom:35px;display:grid;gap:18px}.shortActions button{background:none;color:white;font-size:23px}.shortActions small{display:block;font-size:10px}.form{padding:20px;background:#f6faf7;min-height:calc(100dvh - 56px)}.card{max-width:460px;margin:10px auto;background:white;border:1px solid #e2ebe4;border-radius:20px;padding:22px}.card h2{margin:0 0 5px}.field{margin:13px 0}.field label{display:block;font-size:11px;font-weight:800;color:#59695e;margin-bottom:5px}.field input,.field textarea,.field select{width:100%;padding:13px;border:1px solid #dce6de;border-radius:11px;background:#fbfdfb;outline:none}.field input:focus{border-color:#16a34a}.status{font-size:11px;min-height:14px;margin-top:4px}.ok{color:#15803d}.bad{color:#dc2626}.primary{width:100%;padding:14px;background:#16a34a;color:white;border-radius:12px;font-weight:800;margin-top:7px}.check{display:flex;gap:8px;font-size:12px;color:#5e6c62;margin:13px 0}.hidden{display:none!important}.empty{text-align:center;padding:55px 20px;color:#8a998e}.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:15px 0}.stat{background:#f0f7f1;padding:15px;border-radius:12px}.stat b{display:block;font-size:20px}.earn{background:linear-gradient(135deg,#102a18,#16823c);color:white;padding:22px;border-radius:18px}.earn strong{font-size:30px}.profile{text-align:center;padding:25px}.profile .avatar{width:76px;height:76px;margin:0 auto 10px;font-size:25px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}.grid video{width:100%;aspect-ratio:1;object-fit:cover;background:#111}.toast{position:fixed;top:65px;left:50%;transform:translateX(-50%);background:#173020;color:white;padding:12px 17px;border-radius:12px;z-index:20;max-width:90%}
+
+/* AURA TOURNAMENT visual system — reused for RAWSUBE */
+@import url('https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700;800&display=swap');
+:root{color-scheme:dark;--aura-bg:#050811;--aura-panel:rgba(15,23,42,.88);--aura-header:#0b0f1a;--aura-line:#1e293b;--aura-blue:#3b82f6;--aura-green:#10b981;--aura-text:#f8fafc;--aura-muted:#94a3b8}
+*{box-sizing:border-box}
+html,body{background:var(--aura-bg)!important;color:var(--aura-text)!important;font-family:'Hind Siliguri',sans-serif!important}
+body{margin:0}
+.app{max-width:448px!important;min-height:100dvh;background:var(--aura-bg)!important;color:var(--aura-text)!important;padding-bottom:84px!important}
+.top{height:60px!important;padding:0 16px!important;background:rgba(11,15,26,.96)!important;border-bottom:1px solid #0f172a!important;box-shadow:0 8px 24px rgba(0,0,0,.24)!important;backdrop-filter:blur(12px);color:#f8fafc!important}
+.brand{font-size:13px!important;letter-spacing:1.2px!important;font-weight:900!important;background:rgba(37,99,235,.18);border:1px solid rgba(59,130,246,.35);color:#60a5fa;padding:7px 11px;border-radius:9px}
+.brand b{color:#60a5fa!important}
+.top button{background:#131b2e!important;border:1px solid #1e293b!important;color:#60a5fa!important;border-radius:12px!important;padding:7px 12px!important}
+.tabs{width:min(100%,448px)!important;height:72px!important;left:50%!important;bottom:0!important;background:rgba(11,15,26,.97)!important;border-top:1px solid #1e293b!important;box-shadow:0 -10px 28px rgba(0,0,0,.3)!important;padding:7px 8px max(7px,env(safe-area-inset-bottom))!important;backdrop-filter:blur(14px)}
+.tab{color:#94a3b8!important;font-family:'Hind Siliguri',sans-serif!important;font-weight:600!important;font-size:10px!important;gap:3px!important;padding:5px 8px!important;border-radius:12px!important}
+.tab i{font-size:19px!important}
+.tab.active{color:#60a5fa!important;background:rgba(59,130,246,.12)!important;font-weight:800!important}
+.tab.create i{background:#2563eb!important;color:white!important;border:1px solid rgba(96,165,250,.5)!important;border-radius:11px!important;padding:4px 12px!important;font-size:22px!important;box-shadow:0 5px 16px rgba(37,99,235,.25)}
+.page{background:var(--aura-bg)!important;color:var(--aura-text)!important}
+.chips{padding:14px 15px!important;gap:9px!important}
+.chip{background:#0f172a!important;color:#cbd5e1!important;border:1px solid #1e293b!important;border-radius:12px!important;padding:8px 13px!important;font-weight:700!important}
+.chip.on{background:rgba(37,99,235,.2)!important;color:#60a5fa!important;border-color:rgba(59,130,246,.5)!important}
+.video{background:transparent!important;border-bottom:1px solid #1e293b!important;padding-bottom:14px!important;margin-bottom:12px}
+.video video{background:#020617!important}
+.info{padding:10px 14px!important;color:#f8fafc!important}
+.avatar{background:rgba(37,99,235,.2)!important;color:#60a5fa!important;border:1px solid rgba(59,130,246,.35)!important}
+.muted{color:#94a3b8!important}
+.title{color:#f8fafc!important;font-weight:700!important}
+.actions{gap:16px!important}
+.link{color:#60a5fa!important}
+.short{background:#020617!important;color:white!important}
+.short video{background:#000!important}
+.form{background:var(--aura-bg)!important;min-height:calc(100dvh - 60px)!important;padding:18px 14px!important}
+.card{background:rgba(15,23,42,.88)!important;border:1px solid #1e293b!important;border-radius:18px!important;padding:20px!important;color:#f8fafc!important;box-shadow:0 12px 30px rgba(0,0,0,.22)!important;backdrop-filter:blur(12px)}
+.card h2,.card h3{color:#f8fafc!important}
+.field label{color:#94a3b8!important;letter-spacing:.4px}
+.field input,.field textarea,.field select{background:#0b1220!important;color:#f8fafc!important;border:1px solid #334155!important;border-radius:11px!important}
+.field input::placeholder,.field textarea::placeholder{color:#64748b!important}
+.field input:focus,.field textarea:focus,.field select:focus{border-color:#3b82f6!important;box-shadow:0 0 0 3px rgba(59,130,246,.12)!important}
+.primary{background:#2563eb!important;color:#fff!important;border:1px solid rgba(96,165,250,.35)!important;border-radius:12px!important;box-shadow:0 8px 20px rgba(37,99,235,.2)!important}
+.check{color:#cbd5e1!important}
+.status{color:#94a3b8}
+.ok{color:#34d399!important}.bad{color:#f87171!important}
+.empty{color:#94a3b8!important}
+.statgrid{gap:10px!important}
+.stat{background:#0f172a!important;border:1px solid #1e293b!important;border-radius:14px!important;color:#f8fafc!important}
+.stat b{color:#60a5fa!important}
+.earn{background:linear-gradient(145deg,#111c32 0%,#0b1220 72%)!important;border:1px solid rgba(59,130,246,.35)!important;border-radius:18px!important;box-shadow:0 12px 28px rgba(0,0,0,.25)!important}
+.profile{color:#f8fafc!important}
+.grid video{background:#020617!important}
+.toast{background:#0f172a!important;border:1px solid #334155!important;color:#f8fafc!important}
+.hidden{display:none!important}
+@media(max-width:480px){.app{max-width:100%!important}.top{padding-left:14px!important;padding-right:14px!important}}
 </style></head><body><div class="app"><header class="top"><div class="brand">RAW<b>SUBE</b></div><button onclick="go('search')">⌕</button></header>
 <section id="home" class="page active"><div class="chips"><button class="chip on" onclick="filterFeed('all',this)">For You</button><button class="chip" onclick="filterFeed('following',this)">Following</button><button class="chip" onclick="filterFeed('long',this)">Long Videos</button></div><div id="feed"><div class="empty">Loading videos…</div></div></section>
 <section id="shorts" class="page"><div id="shortFeed" class="empty">Loading Shorts…</div></section>
